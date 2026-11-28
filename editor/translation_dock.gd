@@ -131,7 +131,6 @@ func setup(plugin: EditorPlugin) -> void:
 	icon_name = &"Translation"
 	default_slot = DOCK_SLOT_BOTTOM
 	available_layouts = DOCK_LAYOUT_HORIZONTAL | DOCK_LAYOUT_FLOATING
-	custom_minimum_size.y = 300
 
 	var box := VBoxContainer.new()
 	add_child(box)
@@ -220,7 +219,7 @@ func _notification(what: int) -> void:
 # --- Building the UI ---------------------------------------------------------------------
 
 func _build_toolbar(parent: Control) -> void:
-	var toolbar := HBoxContainer.new()
+	var toolbar := HFlowContainer.new() # wraps onto more rows when the dock is narrow
 	parent.add_child(toolbar)
 	var catalog_menu := MenuButton.new()
 	catalog_menu.text = "Catalog"
@@ -250,7 +249,7 @@ func _build_toolbar(parent: Control) -> void:
 	toolbar.add_child(catalog_menu)
 
 	_file_select = OptionButton.new()
-	_file_select.custom_minimum_size.x = 180 * EditorInterface.get_editor_scale()
+	_file_select.custom_minimum_size.x = 120 * EditorInterface.get_editor_scale()
 	_file_select.fit_to_longest_item = false
 	_file_select.clip_text = true
 	_file_select.tooltip_text = "Translation CSVs in the project"
@@ -280,7 +279,7 @@ func _build_toolbar(parent: Control) -> void:
 	_section_select.tooltip_text = "Show one section. The sort menu picks which column holds sections."
 	_section_select.fit_to_longest_item = false
 	_section_select.clip_text = true
-	_section_select.custom_minimum_size.x = 140 * EditorInterface.get_editor_scale()
+	_section_select.custom_minimum_size.x = 100 * EditorInterface.get_editor_scale()
 	_section_select.item_selected.connect(_on_section_selected)
 	_section_select.hide()
 	toolbar.add_child(_section_select)
@@ -300,7 +299,7 @@ func _build_toolbar(parent: Control) -> void:
 	_filter.clear_button_enabled = true
 	_filter.right_icon = _icon("Search")
 	_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_filter.custom_minimum_size.x = 120 * EditorInterface.get_editor_scale()
+	_filter.custom_minimum_size.x = 90 * EditorInterface.get_editor_scale()
 	_filter.text_changed.connect(func(_text: String) -> void: _rebuild_list())
 	toolbar.add_child(_filter)
 	_show = OptionButton.new()
@@ -325,7 +324,7 @@ func _build_list(parent: Control) -> void:
 	_tree.column_titles_visible = true
 	_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tree.size_flags_stretch_ratio = 1.3
-	_tree.custom_minimum_size.x = 240 * EditorInterface.get_editor_scale()
+	_tree.custom_minimum_size.x = 150 * EditorInterface.get_editor_scale()
 	_tree.item_selected.connect(_on_item_selected)
 	_tree.item_activated.connect(_focus_editor)
 	_tree.gui_input.connect(_on_tree_input)
@@ -356,7 +355,7 @@ func _build_editor(parent: Control) -> void:
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.size_flags_stretch_ratio = 1.6
-	box.custom_minimum_size.x = 240 * EditorInterface.get_editor_scale()
+	box.custom_minimum_size.x = 160 * EditorInterface.get_editor_scale()
 	parent.add_child(box)
 
 	var source_header := HBoxContainer.new()
@@ -422,7 +421,7 @@ func _build_sidebar(parent: Control) -> void:
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size.x = 200 * EditorInterface.get_editor_scale()
+	scroll.custom_minimum_size.x = 120 * EditorInterface.get_editor_scale()
 	parent.add_child(scroll)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -431,6 +430,7 @@ func _build_sidebar(parent: Control) -> void:
 
 	_memory_fold = FoldableContainer.new()
 	_memory_fold.title = "Translation Memory"
+	_memory_fold.title_text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_memory_fold.tooltip_text = "Close matches from this file and the project's other translation CSVs, with the words that differ highlighted, and translations of shorter entries that appear in this text. Click to use."
 	_memory_fold.folded = EditorInterface.get_editor_settings().get_project_metadata(META_SECTION, "memory_folded", false)
 	_memory_fold.folding_changed.connect(func(folded: bool) -> void:
@@ -447,12 +447,12 @@ func _build_sidebar(parent: Control) -> void:
 	_memory_fold.add_child(_memory_view)
 	_notes_box = VBoxContainer.new()
 	box.add_child(_notes_box)
-	box.add_child(_header("Translator Comment"))
+	box.add_child(_header("Translator Comment", true))
 	_comment = _text_edit()
 	_comment.placeholder_text = "Translator comment for this language"
 	_comment.size_flags_vertical = Control.SIZE_FILL
 	_comment.scroll_fit_content_height = true
-	_comment.custom_minimum_size.y = 40 * EditorInterface.get_editor_scale()
+	_comment.custom_minimum_size.y = 28 * EditorInterface.get_editor_scale()
 	_comment.text_changed.connect(_on_comment_changed)
 	box.add_child(_comment)
 
@@ -460,11 +460,19 @@ func _build_sidebar(parent: Control) -> void:
 func _build_status_bar(parent: Control) -> void:
 	var bar := HBoxContainer.new()
 	parent.add_child(bar)
+	# Both texts shrink with an ellipsis rather than holding the dock wide; tooltips show them whole.
 	_status = Label.new()
+	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status.size_flags_stretch_ratio = 2.0
+	_status.clip_text = true
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status.mouse_filter = Control.MOUSE_FILTER_PASS
 	bar.add_child(_status)
 	_message = Label.new()
 	_message.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_message.clip_text = true
+	_message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_message.mouse_filter = Control.MOUSE_FILTER_PASS
 	_message.add_theme_color_override(&"font_color", _color(&"disabled_font_color"))
 	bar.add_child(_message)
 	_register = Button.new()
@@ -479,7 +487,7 @@ func _build_status_bar(parent: Control) -> void:
 	_not_language.pressed.connect(_ask_rename_column)
 	bar.add_child(_not_language)
 	_progress = ProgressBar.new()
-	_progress.custom_minimum_size.x = 160 * EditorInterface.get_editor_scale()
+	_progress.custom_minimum_size.x = 90 * EditorInterface.get_editor_scale()
 	_progress.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.add_child(_progress)
 
@@ -820,11 +828,11 @@ func _configure() -> void:
 	_note_edits.clear()
 	for column in _catalog.note_columns():
 		var note_name := _catalog.header(column).trim_prefix("_").capitalize()
-		_notes_box.add_child(_header("Notes" if note_name.is_empty() or note_name == "Notes" else "Notes: " + note_name))
+		_notes_box.add_child(_header("Notes" if note_name.is_empty() or note_name == "Notes" else "Notes: " + note_name, true))
 		var edit := _text_edit()
 		edit.size_flags_vertical = Control.SIZE_FILL
 		edit.scroll_fit_content_height = true
-		edit.custom_minimum_size.y = 32 * EditorInterface.get_editor_scale()
+		edit.custom_minimum_size.y = 28 * EditorInterface.get_editor_scale()
 		edit.placeholder_text = "Notes for translators (the %s column)" % _catalog.header(column)
 		edit.text_changed.connect(_on_note_changed.bind(column))
 		_notes_box.add_child(edit)
@@ -2208,7 +2216,7 @@ func _update_status() -> void:
 	if with_issues > 0:
 		parts.append("Issues: %d" % with_issues)
 	_status.text = "  ·  ".join(parts)
-	_status.tooltip_text = "Unsaved changes" if _is_dirty() else ""
+	_status.tooltip_text = _status.text.trim_prefix("● ") + ("\n● Unsaved changes" if _is_dirty() else "")
 	_progress.value = percent
 	_progress.show()
 	var missing := _unregistered_translations().size()
@@ -2414,10 +2422,14 @@ func _shortcut(key: InputEventKey, focus: Control) -> bool:
 
 # --- Helpers -----------------------------------------------------------------------------
 
-func _header(text: String) -> Label:
+## A heading. [param clip]: may shrink with an ellipsis (only where something stretches it, as in the sidebar).
+func _header(text: String, clip := false) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.theme_type_variation = &"HeaderSmall"
+	if clip:
+		label.clip_text = true
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	return label
 
 
@@ -2425,7 +2437,7 @@ func _text_edit() -> TextEdit:
 	var edit := TextEdit.new()
 	edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	edit.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	edit.custom_minimum_size.y = 40 * EditorInterface.get_editor_scale()
+	edit.custom_minimum_size.y = 28 * EditorInterface.get_editor_scale() # one line
 	return edit
 
 
