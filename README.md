@@ -29,6 +29,7 @@ key column itself, for files that only hold IDs. The dock remembers your choice 
 | **Translation** | The editor. Plural entries get one tab per form. **Needs Work** flags a translation for review; editing it clears the flag, as in Poedit. Issues show up underneath as you type. |
 | **Translation Memory** | Close matches (75 %+) among the finished translations of this file and every other translation CSV in the project. Under each, the matched source shows what differs: words it has that yours doesn't are struck out, words only yours has are added as `+word`. Click or press Ctrl+1 … 5 to use one. Click its title to fold it away (remembered). **Terms** lists translations of shorter entries that appear in the text, like *Frog → 개구리* while translating "Frog skin unlocked!"; click one to insert it at the cursor. |
 | **Notes / Translator Comment** | The file's `_` note columns, editable, and a comment for this language. |
+| **Sidebar** | Translation memory, notes and comment sit in a sidebar on the right. It folds away by itself when the dock is narrower than about 720 px and comes back when it's wider; the button at the end of the "Source text" header shows or hides it at any width. |
 | **Status bar** | Translated / untranslated / needs work / issue counts and a progress bar, like Poedit's. A button appears when some languages aren't in **Project Settings → Localization** yet; click it to add them. |
 
 **Catalog** menu: New Translation File, Open, Save, Reload from Disk, Add / Rename (F2) / Delete (Del) Entry,

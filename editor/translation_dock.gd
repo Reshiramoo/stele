@@ -26,6 +26,8 @@ const SECTION_COLUMNS: Array[String] = ["section", "category", "group", "screen"
 const SETTING_TRANSLATIONS := "internationalization/locale/translations"
 const META_SECTION := "stele"
 const MAX_LIST_TEXT := 200
+## Below this dock width (at 100% editor scale) the sidebar folds away, and comes back above it.
+const SIDEBAR_MIN_DOCK_WIDTH := 720
 ## Keys like "SHARE_MESSAGE" are ids, not text: nothing to check a translation against.
 const ID_PATTERN := "^[A-Za-z0-9_.:/-]+$"
 
@@ -84,6 +86,9 @@ var _needs_work: Button
 var _issue_view: RichTextLabel
 var _memory_view: RichTextLabel
 var _memory_fold: FoldableContainer
+var _sidebar: ScrollContainer
+var _sidebar_toggle: Button
+var _narrow := false
 var _edit_source: Button
 var _source_editing := false
 var _source_before := {} # the source text and other languages' flags when editing began
@@ -155,6 +160,7 @@ func setup(plugin: EditorPlugin) -> void:
 	_build_sidebar(side_split)
 	_build_status_bar(box)
 	_build_dialogs()
+	_show_sidebar(true)
 	_update_view()
 
 
@@ -369,6 +375,8 @@ func _build_editor(parent: Control) -> void:
 	source_header.add_child(_info)
 	_edit_source = _tool_button(source_header, "Edit", "Edit the source text (Esc or ✎ again to finish)", _toggle_source_edit)
 	_edit_source.toggle_mode = true
+	_sidebar_toggle = _tool_button(source_header, "Panels3", "", func() -> void: _show_sidebar(not _sidebar.visible))
+	_sidebar_toggle.toggle_mode = true
 	_source_view = _text_edit()
 	box.add_child(_source_view)
 	_source_plural_label = _header("Plural")
@@ -423,6 +431,8 @@ func _build_sidebar(parent: Control) -> void:
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.custom_minimum_size.x = 120 * EditorInterface.get_editor_scale()
 	parent.add_child(scroll)
+	_sidebar = scroll
+	resized.connect(_on_resized)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1552,7 +1562,7 @@ func _show_issues() -> void:
 
 
 func _show_memory() -> void:
-	if _memory_fold.folded:
+	if _memory_fold.folded or not _sidebar.visible:
 		_suggestions.clear()
 		_terms.clear()
 		return # looked up when unfolded
@@ -2348,6 +2358,24 @@ func _on_section_selected(index: int) -> void:
 	var root := _tree.get_root()
 	if not _items.has(_entry) and root.get_child_count() > 0:
 		_go_to(root.get_child(0).get_metadata(0))
+
+
+## Folds the sidebar away when the dock gets narrow and brings it back when it widens.
+## The toggle next to "Source text" overrides this until the width crosses the threshold again.
+func _on_resized() -> void:
+	var narrow := size.x < SIDEBAR_MIN_DOCK_WIDTH * EditorInterface.get_editor_scale()
+	if narrow != _narrow:
+		_narrow = narrow
+		_show_sidebar(not narrow)
+
+
+func _show_sidebar(shown: bool) -> void:
+	_sidebar.visible = shown
+	_sidebar_toggle.set_pressed_no_signal(shown)
+	_sidebar_toggle.icon = _icon("Panels3" if shown else "Panels2")
+	_sidebar_toggle.tooltip_text = ("Hide" if shown else "Show") + " the sidebar: translation memory, notes and comment"
+	if shown and _entry and _catalog:
+		_show_memory() # skipped while hidden
 
 
 func _say(text: String) -> void:
