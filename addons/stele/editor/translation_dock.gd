@@ -15,17 +15,13 @@ enum Action { NEW, OPEN, SAVE, RELOAD, ADD_ENTRY, RENAME_ENTRY, DELETE_ENTRY, AD
 	ADD_LANGUAGE, PRE_TRANSLATE, VALIDATE, REGISTER, UNDO, REDO, MOVE_UP, MOVE_DOWN, TOGGLE_NEEDS_WORK, COPY_KEY,
 	EDIT_SOURCE }
 const UNFINISHED_FIRST := 100 # View menu id, after the Order ids
-enum SectionAction { NEW, RENAME, REMOVE }
-const NEW_SECTION := 1000 # "Move to Section" menu id
 const EDIT_SOURCE_MENU := 1000 # added to the source text boxes' own context menus
-const SECTION_COLUMN := "_section" # created when a file without sections gets its first one
-const SECTIONS_FROM := 200 # View menu ids: 200 = no sections, 200 + column = sections from that column
-## Note columns with these names (without the "_") hold sections by default.
-const SECTION_COLUMNS: Array[String] = ["section", "category", "group", "screen", "scene", "page"]
 
 const SETTING_TRANSLATIONS := "internationalization/locale/translations"
 const META_SECTION := "stele"
 const MAX_LIST_TEXT := 200
+## Below this dock width (at 100% editor scale) the sidebar folds away, and comes back above it.
+const SIDEBAR_MIN_DOCK_WIDTH := 720
 ## Keys like "SHARE_MESSAGE" are ids, not text: nothing to check a translation against.
 const ID_PATTERN := "^[A-Za-z0-9_.:/-]+$"
 
@@ -48,8 +44,6 @@ var _suggestions: Array[Dictionary] = []
 var _terms: Array[Dictionary] = []
 var _order := Order.FILE
 var _unfinished_first := false
-var _group_column := -1 # the column whose values are sections, or -1
-var _section_value: Variant = null # the section shown, or null for all
 var _updating := false
 var _files := PackedStringArray()
 var _pending := Callable() # what to do once unsaved changes are saved or discarded
@@ -60,10 +54,6 @@ var _col_translation := 2
 var _file_select: OptionButton
 var _source_select: OptionButton
 var _target_select: OptionButton
-var _section_select: OptionButton
-var _sections_button: MenuButton
-var _sections: PopupMenu
-var _merge_menu: PopupMenu
 var _filter: LineEdit
 var _show: OptionButton
 var _actions: PopupMenu
@@ -84,11 +74,13 @@ var _needs_work: Button
 var _issue_view: RichTextLabel
 var _memory_view: RichTextLabel
 var _memory_fold: FoldableContainer
+var _sidebar: ScrollContainer
+var _sidebar_toggle: Button
+var _narrow := false
 var _edit_source: Button
 var _source_editing := false
 var _source_before := {} # the source text and other languages' flags when editing began
 var _context: PopupMenu
-var _section_menu: PopupMenu
 var _notes_box: VBoxContainer
 var _note_edits := {} # column -> TextEdit
 var _comment: TextEdit
@@ -114,13 +106,6 @@ var _language_edit: LineEdit
 var _language_name: Label
 var _unsaved_dialog: ConfirmationDialog
 var _rename_column_dialog: ConfirmationDialog
-var _section_dialog: ConfirmationDialog
-var _section_name: LineEdit
-var _section_hint: Label
-var _section_renaming := false # else names a new section for the current entry
-var _remove_section_dialog: ConfirmationDialog
-var _section_label: Label
-var _section_edit: LineEdit
 var _alert: AcceptDialog
 
 
@@ -131,7 +116,6 @@ func setup(plugin: EditorPlugin) -> void:
 	icon_name = &"Translation"
 	default_slot = DOCK_SLOT_BOTTOM
 	available_layouts = DOCK_LAYOUT_HORIZONTAL | DOCK_LAYOUT_FLOATING
-	custom_minimum_size.y = 300
 
 	var box := VBoxContainer.new()
 	add_child(box)
@@ -156,6 +140,7 @@ func setup(plugin: EditorPlugin) -> void:
 	_build_sidebar(side_split)
 	_build_status_bar(box)
 	_build_dialogs()
+	_show_sidebar(true)
 	_update_view()
 
 
@@ -220,7 +205,7 @@ func _notification(what: int) -> void:
 # --- Building the UI ---------------------------------------------------------------------
 
 func _build_toolbar(parent: Control) -> void:
-	var toolbar := HBoxContainer.new()
+	var toolbar := HFlowContainer.new() # wraps onto more rows when the dock is narrow
 	parent.add_child(toolbar)
 	var catalog_menu := MenuButton.new()
 	catalog_menu.text = "Catalog"
@@ -250,7 +235,7 @@ func _build_toolbar(parent: Control) -> void:
 	toolbar.add_child(catalog_menu)
 
 	_file_select = OptionButton.new()
-	_file_select.custom_minimum_size.x = 180 * EditorInterface.get_editor_scale()
+	_file_select.custom_minimum_size.x = 120 * EditorInterface.get_editor_scale()
 	_file_select.fit_to_longest_item = false
 	_file_select.clip_text = true
 	_file_select.tooltip_text = "Translation CSVs in the project"
@@ -276,31 +261,12 @@ func _build_toolbar(parent: Control) -> void:
 	_tool_button(toolbar, "Add", "Add a language column", _ask_language)
 	toolbar.add_child(VSeparator.new())
 
-	_section_select = OptionButton.new()
-	_section_select.tooltip_text = "Show one section. The sort menu picks which column holds sections."
-	_section_select.fit_to_longest_item = false
-	_section_select.clip_text = true
-	_section_select.custom_minimum_size.x = 140 * EditorInterface.get_editor_scale()
-	_section_select.item_selected.connect(_on_section_selected)
-	_section_select.hide()
-	toolbar.add_child(_section_select)
-	_sections_button = MenuButton.new()
-	_sections_button.icon = _icon("Edit")
-	_sections_button.tooltip_text = "Manage sections"
-	_sections = _sections_button.get_popup()
-	_sections.id_pressed.connect(_on_section_action)
-	_sections.about_to_popup.connect(_fill_sections_menu)
-	_merge_menu = PopupMenu.new()
-	_merge_menu.id_pressed.connect(_merge_section)
-	_sections.add_child(_merge_menu)
-	_sections_button.hide()
-	toolbar.add_child(_sections_button)
 	_filter = LineEdit.new()
 	_filter.placeholder_text = "Filter (%s+F)" % _mod()
 	_filter.clear_button_enabled = true
 	_filter.right_icon = _icon("Search")
 	_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_filter.custom_minimum_size.x = 120 * EditorInterface.get_editor_scale()
+	_filter.custom_minimum_size.x = 90 * EditorInterface.get_editor_scale()
 	_filter.text_changed.connect(func(_text: String) -> void: _rebuild_list())
 	toolbar.add_child(_filter)
 	_show = OptionButton.new()
@@ -311,7 +277,7 @@ func _build_toolbar(parent: Control) -> void:
 	toolbar.add_child(_show)
 	var view_menu := MenuButton.new()
 	view_menu.icon = _icon("Sort")
-	view_menu.tooltip_text = "Sort order and sections"
+	view_menu.tooltip_text = "Sort order"
 	_view = view_menu.get_popup()
 	_view.id_pressed.connect(_on_view)
 	toolbar.add_child(view_menu)
@@ -325,7 +291,7 @@ func _build_list(parent: Control) -> void:
 	_tree.column_titles_visible = true
 	_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tree.size_flags_stretch_ratio = 1.3
-	_tree.custom_minimum_size.x = 240 * EditorInterface.get_editor_scale()
+	_tree.custom_minimum_size.x = 150 * EditorInterface.get_editor_scale()
 	_tree.item_selected.connect(_on_item_selected)
 	_tree.item_activated.connect(_focus_editor)
 	_tree.gui_input.connect(_on_tree_input)
@@ -337,9 +303,6 @@ func _build_list(parent: Control) -> void:
 	_context = PopupMenu.new()
 	_context.id_pressed.connect(_on_action)
 	add_child(_context)
-	_section_menu = PopupMenu.new()
-	_section_menu.id_pressed.connect(_on_section_menu)
-	_context.add_child(_section_menu)
 	_add_entry = Button.new()
 	_add_entry.flat = true
 	_add_entry.icon = _icon("Add")
@@ -356,7 +319,7 @@ func _build_editor(parent: Control) -> void:
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.size_flags_stretch_ratio = 1.6
-	box.custom_minimum_size.x = 240 * EditorInterface.get_editor_scale()
+	box.custom_minimum_size.x = 160 * EditorInterface.get_editor_scale()
 	parent.add_child(box)
 
 	var source_header := HBoxContainer.new()
@@ -370,6 +333,8 @@ func _build_editor(parent: Control) -> void:
 	source_header.add_child(_info)
 	_edit_source = _tool_button(source_header, "Edit", "Edit the source text (Esc or ✎ again to finish)", _toggle_source_edit)
 	_edit_source.toggle_mode = true
+	_sidebar_toggle = _tool_button(source_header, "Panels3", "", func() -> void: _show_sidebar(not _sidebar.visible))
+	_sidebar_toggle.toggle_mode = true
 	_source_view = _text_edit()
 	box.add_child(_source_view)
 	_source_plural_label = _header("Plural")
@@ -422,8 +387,10 @@ func _build_sidebar(parent: Control) -> void:
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size.x = 200 * EditorInterface.get_editor_scale()
+	scroll.custom_minimum_size.x = 120 * EditorInterface.get_editor_scale()
 	parent.add_child(scroll)
+	_sidebar = scroll
+	resized.connect(_on_resized)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -431,6 +398,7 @@ func _build_sidebar(parent: Control) -> void:
 
 	_memory_fold = FoldableContainer.new()
 	_memory_fold.title = "Translation Memory"
+	_memory_fold.title_text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_memory_fold.tooltip_text = "Close matches from this file and the project's other translation CSVs, with the words that differ highlighted, and translations of shorter entries that appear in this text. Click to use."
 	_memory_fold.folded = EditorInterface.get_editor_settings().get_project_metadata(META_SECTION, "memory_folded", false)
 	_memory_fold.folding_changed.connect(func(folded: bool) -> void:
@@ -447,12 +415,12 @@ func _build_sidebar(parent: Control) -> void:
 	_memory_fold.add_child(_memory_view)
 	_notes_box = VBoxContainer.new()
 	box.add_child(_notes_box)
-	box.add_child(_header("Translator Comment"))
+	box.add_child(_header("Translator Comment", true))
 	_comment = _text_edit()
 	_comment.placeholder_text = "Translator comment for this language"
 	_comment.size_flags_vertical = Control.SIZE_FILL
 	_comment.scroll_fit_content_height = true
-	_comment.custom_minimum_size.y = 40 * EditorInterface.get_editor_scale()
+	_comment.custom_minimum_size.y = 28 * EditorInterface.get_editor_scale()
 	_comment.text_changed.connect(_on_comment_changed)
 	box.add_child(_comment)
 
@@ -460,11 +428,19 @@ func _build_sidebar(parent: Control) -> void:
 func _build_status_bar(parent: Control) -> void:
 	var bar := HBoxContainer.new()
 	parent.add_child(bar)
+	# Both texts shrink with an ellipsis rather than holding the dock wide; tooltips show them whole.
 	_status = Label.new()
+	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status.size_flags_stretch_ratio = 2.0
+	_status.clip_text = true
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status.mouse_filter = Control.MOUSE_FILTER_PASS
 	bar.add_child(_status)
 	_message = Label.new()
 	_message.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_message.clip_text = true
+	_message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_message.mouse_filter = Control.MOUSE_FILTER_PASS
 	_message.add_theme_color_override(&"font_color", _color(&"disabled_font_color"))
 	bar.add_child(_message)
 	_register = Button.new()
@@ -479,7 +455,7 @@ func _build_status_bar(parent: Control) -> void:
 	_not_language.pressed.connect(_ask_rename_column)
 	bar.add_child(_not_language)
 	_progress = ProgressBar.new()
-	_progress.custom_minimum_size.x = 160 * EditorInterface.get_editor_scale()
+	_progress.custom_minimum_size.x = 90 * EditorInterface.get_editor_scale()
 	_progress.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.add_child(_progress)
 
@@ -505,9 +481,6 @@ func _build_dialogs() -> void:
 	var source_field := _dialog_field(grid, "Source text", "")
 	_source_text_label = source_field.label
 	_source_text_edit = source_field.edit
-	var section_field := _dialog_field(grid, "Section", "Empty for no section; a new name makes a new section")
-	_section_label = section_field.label
-	_section_edit = section_field.edit
 	_entry_error = Label.new()
 	_entry_error.add_theme_color_override(&"font_color", _color(&"error_color"))
 	grid.add_child(Control.new())
@@ -547,29 +520,6 @@ func _build_dialogs() -> void:
 		_pending = Callable()
 		_fill_file_select())
 	add_child(_unsaved_dialog)
-
-	_section_dialog = ConfirmationDialog.new()
-	var section_box := VBoxContainer.new()
-	_section_dialog.add_child(section_box)
-	_section_name = LineEdit.new()
-	_section_name.custom_minimum_size.x = 280 * EditorInterface.get_editor_scale()
-	_section_name.text_changed.connect(_validate_section_name)
-	section_box.add_child(_section_name)
-	_section_hint = Label.new()
-	section_box.add_child(_section_hint)
-	_section_dialog.register_text_enter(_section_name)
-	_section_dialog.confirmed.connect(_on_section_dialog_confirmed)
-	add_child(_section_dialog)
-
-	_remove_section_dialog = ConfirmationDialog.new()
-	_remove_section_dialog.title = "Remove Section"
-	_remove_section_dialog.ok_button_text = "Keep Entries"
-	_remove_section_dialog.add_button("Delete Entries", true, "delete")
-	_remove_section_dialog.confirmed.connect(func() -> void: _remove_section(false))
-	_remove_section_dialog.custom_action.connect(func(_action: StringName) -> void:
-		_remove_section_dialog.hide()
-		_remove_section(true))
-	add_child(_remove_section_dialog)
 
 	_rename_column_dialog = ConfirmationDialog.new()
 	_rename_column_dialog.title = "Not a Language"
@@ -811,8 +761,6 @@ func _configure() -> void:
 	_tree.set_column_expand_ratio(_col_source, 2)
 	_tree.set_column_expand_ratio(_col_translation, 2)
 	_place_add_entry.call_deferred()
-	_group_column = _pick_group_column()
-	_fill_view_menu()
 
 	for child in _notes_box.get_children():
 		_notes_box.remove_child(child)
@@ -820,11 +768,11 @@ func _configure() -> void:
 	_note_edits.clear()
 	for column in _catalog.note_columns():
 		var note_name := _catalog.header(column).trim_prefix("_").capitalize()
-		_notes_box.add_child(_header("Notes" if note_name.is_empty() or note_name == "Notes" else "Notes: " + note_name))
+		_notes_box.add_child(_header("Notes" if note_name.is_empty() or note_name == "Notes" else "Notes: " + note_name, true))
 		var edit := _text_edit()
 		edit.size_flags_vertical = Control.SIZE_FILL
 		edit.scroll_fit_content_height = true
-		edit.custom_minimum_size.y = 32 * EditorInterface.get_editor_scale()
+		edit.custom_minimum_size.y = 28 * EditorInterface.get_editor_scale()
 		edit.placeholder_text = "Notes for translators (the %s column)" % _catalog.header(column)
 		edit.text_changed.connect(_on_note_changed.bind(column))
 		_notes_box.add_child(edit)
@@ -852,7 +800,6 @@ func _rebuild_list() -> void:
 	if _catalog == null or _target == -1:
 		_updating = false
 		return
-	_fill_sections()
 	_duplicates = _catalog.duplicate_ids()
 	var root := _tree.create_item()
 	var filter := _filter.text.strip_edges()
@@ -913,8 +860,6 @@ func _matches(entry: Catalog.Entry, filter: String) -> bool:
 		Show.TRANSLATED:
 			if status != Catalog.Status.TRANSLATED:
 				return false
-	if _section_value != null and entry.cell(_group_column) != _section_value:
-		return false
 	if filter.is_empty():
 		return true
 	for text in [_catalog.key(entry), _catalog.context(entry)] + Array(_catalog.source_forms(entry, _source)) \
@@ -1014,9 +959,6 @@ func _on_tree_clicked(at: Vector2, button: int) -> void:
 		_context.set_item_disabled(_context.item_count - 1, not _can_move() or item == null or item.get_prev() == null)
 		_context.add_icon_item(_icon("MoveDown"), "Move Down", Action.MOVE_DOWN, (KEY_MASK_ALT | KEY_DOWN) as Key)
 		_context.set_item_disabled(_context.item_count - 1, not _can_move() or item == null or item.get_next() == null)
-		if _group_column != -1 and _group_column != _catalog.context_column:
-			_fill_section_menu()
-			_context.add_submenu_node_item("Move to Section", _section_menu)
 		_context.add_separator()
 		_context.add_check_item("Needs Work", Action.TOGGLE_NEEDS_WORK, (KEY_MASK_CMD_OR_CTRL | KEY_U) as Key)
 		_context.set_item_checked(_context.item_count - 1, _catalog.is_needs_work(_entry, _target))
@@ -1024,263 +966,6 @@ func _on_tree_clicked(at: Vector2, button: int) -> void:
 	_context.reset_size()
 	_context.position = Vector2i(_tree.get_screen_position() + at)
 	_context.popup()
-
-
-func _fill_section_menu() -> void:
-	_section_menu.clear()
-	var sections := PackedStringArray()
-	for entry in _catalog.messages():
-		if entry.cell(_group_column) not in sections:
-			sections.append(entry.cell(_group_column))
-	for i in sections.size():
-		_section_menu.add_radio_check_item(sections[i] if sections[i] else "No section", i)
-		_section_menu.set_item_checked(i, sections[i] == _entry.cell(_group_column))
-	_section_menu.add_separator()
-	_section_menu.add_icon_item(_icon("Add"), "New Section…", NEW_SECTION)
-	_section_menu.set_meta(&"sections", sections)
-
-
-## Gives the entry the picked section and moves it after that section's last entry.
-func _on_section_menu(index: int) -> void:
-	if index == NEW_SECTION:
-		_ask_section_name(false)
-		return
-	_move_to_section(_section_menu.get_meta(&"sections")[index])
-
-
-func _move_to_section(section: String) -> void:
-	var entry := _entry
-	if entry == null or entry.cell(_group_column) == section:
-		return
-	_flush_edit()
-	var others := _catalog.entries.duplicate()
-	others.erase(entry)
-	var at := _catalog.entries.find(entry) # stays put when the section has no entries yet
-	for i in others.size():
-		if others[i].kind == Catalog.Kind.MESSAGE and others[i].cell(_group_column) == section:
-			at = i + 1
-	_commit("Move to Section", _apply_section.bind(entry, section, at),
-		_apply_section.bind(entry, entry.cell(_group_column), _catalog.entries.find(entry)))
-
-
-func _apply_section(entry: Catalog.Entry, section: String, index: int) -> void:
-	entry.set_cell(_group_column, section)
-	_catalog.remove_entry(entry)
-	_catalog.insert_entry(entry, index)
-	_rebuild_list()
-	_go_to(entry)
-
-
-## Whether entries have a section column Stele can write to ("?context" is the entry's id).
-func _has_sections() -> bool:
-	return _catalog != null and _group_column != -1 and _group_column != _catalog.context_column
-
-
-## The section new entries go into: the one shown, else the current entry's.
-func _current_section() -> String:
-	if not _has_sections():
-		return ""
-	if _section_value != null:
-		return _section_value
-	return _entry.cell(_group_column) if _entry else ""
-
-
-## Section names in file order.
-func _section_names() -> PackedStringArray:
-	var names := PackedStringArray()
-	for entry in _catalog.messages():
-		if entry.cell(_group_column) not in names:
-			names.append(entry.cell(_group_column))
-	return names
-
-
-func _fill_sections_menu() -> void:
-	_sections.clear()
-	_sections.add_icon_item(_icon("Add"), "New Section…", SectionAction.NEW)
-	var selected := _section_value != null and _has_sections()
-	var shown := ("“%s”" % _section_value if _section_value else "No Section") if selected else "Section"
-	_sections.add_icon_item(_icon("Rename"), "Rename %s…" % shown, SectionAction.RENAME)
-	_sections.set_item_disabled(_sections.item_count - 1, not selected)
-	_merge_menu.clear()
-	if selected:
-		var names := _section_names()
-		for i in names.size():
-			if names[i] != _section_value:
-				_merge_menu.add_item(names[i] if names[i] else "No section", i)
-		_merge_menu.set_meta(&"sections", names)
-	_sections.add_submenu_node_item("Merge %s Into" % shown, _merge_menu)
-	_sections.set_item_disabled(_sections.item_count - 1, _merge_menu.item_count == 0)
-	_sections.add_icon_item(_icon("Remove"), "Remove %s…" % shown, SectionAction.REMOVE)
-	_sections.set_item_disabled(_sections.item_count - 1, not selected)
-	if not selected:
-		_sections.add_separator()
-		_sections.add_item("Pick a section in the list to rename, merge or remove it", -1)
-		_sections.set_item_disabled(_sections.item_count - 1, true)
-
-
-func _on_section_action(id: int) -> void:
-	match id:
-		SectionAction.NEW:
-			if not _has_sections():
-				# A file without sections gets a "_section" column first (or uses the one it has).
-				var column := _catalog.column_index(SECTION_COLUMN)
-				if column != -1:
-					_set_group_column(column)
-				else:
-					_flush_edit()
-					_commit("Add Section Column", _apply_section_column.bind(true), _apply_section_column.bind(false))
-			_section_value = null
-			_ask_entry(false)
-			_section_edit.text = ""
-			_section_edit.grab_focus()
-		SectionAction.RENAME:
-			_ask_section_name(true)
-		SectionAction.REMOVE:
-			var count := _catalog.messages().filter(func(entry: Catalog.Entry) -> bool:
-				return entry.cell(_group_column) == _section_value).size()
-			var entries := "%d entr%s" % [count, "y" if count == 1 else "ies"]
-			if _section_value:
-				_remove_section_dialog.dialog_text = "Remove the section “%s”?\n\nKeep Entries leaves its %s without a section; Delete Entries deletes them." % [_section_value, entries]
-			else:
-				_remove_section_dialog.dialog_text = "Delete the %s that have no section?" % entries
-			_remove_section_dialog.get_ok_button().visible = not String(_section_value).is_empty()
-			_remove_section_dialog.popup_centered()
-
-
-func _set_group_column(column: int) -> void:
-	_group_column = column
-	var settings := EditorInterface.get_editor_settings()
-	var sections: Dictionary = settings.get_project_metadata(META_SECTION, "sections", {})
-	if column == -1:
-		sections.erase(_catalog.path)
-	else:
-		sections[_catalog.path] = _catalog.header(column)
-	settings.set_project_metadata(META_SECTION, "sections", sections)
-
-
-func _apply_section_column(add: bool) -> void:
-	if add:
-		_set_group_column(_catalog.add_column(SECTION_COLUMN))
-	else:
-		_catalog.remove_last_column()
-		_set_group_column(-1)
-	_configure()
-	_rebuild_list()
-	_go_to(_entry)
-
-
-## Names a new section for the current entry, or renames the selected section.
-func _ask_section_name(renaming: bool) -> void:
-	if not _has_sections() or (renaming and _section_value == null) or (not renaming and _entry == null):
-		return
-	_section_renaming = renaming
-	_section_dialog.title = "Rename Section" if renaming else "New Section"
-	_section_name.text = _section_value if renaming else ""
-	_section_name.placeholder_text = "Section name"
-	_validate_section_name(_section_name.text)
-	_section_dialog.popup_centered()
-	_section_name.grab_focus()
-	_section_name.select_all()
-
-
-func _validate_section_name(text: String) -> void:
-	var section := text.strip_edges()
-	var exists := section in _section_names()
-	var ok := not section.is_empty()
-	if not _section_renaming:
-		_section_hint.text = "“%s” already exists; the entry moves into it." % section if exists \
-			else "%s moves into the new section." % _catalog.key(_entry)
-	elif section == _section_value:
-		ok = false
-		_section_hint.text = "Type a new name."
-	elif exists:
-		_section_hint.text = "“%s” already exists: the two sections will be merged." % section
-	else:
-		_section_hint.text = "Renames the section in every entry."
-	if section.is_empty():
-		_section_hint.text = "The name can't be empty."
-	_section_dialog.ok_button_text = ("Merge" if exists else "Rename") if _section_renaming else "Move"
-	_section_dialog.get_ok_button().disabled = not ok
-
-
-func _on_section_dialog_confirmed() -> void:
-	var section := _section_name.text.strip_edges()
-	if not _section_renaming:
-		_move_to_section(section)
-	elif section in _section_names():
-		_merge_into(_section_value, section)
-	else:
-		var old: String = _section_value
-		_change_sections("Rename Section", section, func() -> void:
-			for entry in _catalog.messages():
-				if entry.cell(_group_column) == old:
-					entry.set_cell(_group_column, section))
-
-
-func _merge_section(index: int) -> void:
-	_merge_into(_section_value, _merge_menu.get_meta(&"sections")[index])
-
-
-## Moves every entry of section [param from] into [param into], after its last entry.
-func _merge_into(from: String, into: String) -> void:
-	_change_sections("Merge Sections", into, func() -> void:
-		var moving: Array[Catalog.Entry] = []
-		for entry in _catalog.messages():
-			if entry.cell(_group_column) == from:
-				moving.append(entry)
-				entry.set_cell(_group_column, into)
-		var at := -1
-		for entry in moving:
-			_catalog.remove_entry(entry)
-		for i in _catalog.entries.size():
-			if _catalog.entries[i].kind == Catalog.Kind.MESSAGE and _catalog.entries[i].cell(_group_column) == into:
-				at = i + 1
-		for entry in moving:
-			_catalog.insert_entry(entry, at)
-			at += 1)
-
-
-func _remove_section(delete_entries: bool) -> void:
-	var section: String = _section_value
-	_change_sections("Delete Section Entries" if delete_entries else "Remove Section", null, func() -> void:
-		for entry in _catalog.messages():
-			if entry.cell(_group_column) != section:
-				continue
-			if delete_entries:
-				_catalog.remove_entry(entry)
-			else:
-				entry.set_cell(_group_column, ""))
-
-
-## Runs [param change] on the catalog as one undoable step, then shows [param show] (a section or null).
-func _change_sections(action: String, show: Variant, change: Callable) -> void:
-	_flush_edit()
-	var before := _layout()
-	change.call()
-	var after := _layout()
-	_commit(action, _apply_layout.bind(after, show), _apply_layout.bind(before, _section_value))
-
-
-## File order and every message's section, to restore after section changes.
-func _layout() -> Dictionary:
-	var sections := {}
-	for entry in _catalog.messages():
-		sections[entry] = entry.cell(_group_column)
-	return {entries = _catalog.entries.duplicate(), sections = sections, column = _group_column}
-
-
-func _apply_layout(layout: Dictionary, show: Variant) -> void:
-	_catalog.entries.assign(layout.entries)
-	for entry: Catalog.Entry in layout.sections:
-		if entry.cell(layout.column) != layout.sections[entry]:
-			entry.set_cell(layout.column, layout.sections[entry])
-	_section_value = show
-	_rebuild_list()
-	if _entry not in _catalog.entries or not _items.has(_entry):
-		var root := _tree.get_root()
-		_go_to(root.get_child(0).get_metadata(0) if root.get_child_count() > 0 else null)
-	else:
-		_go_to(_entry)
 
 
 ## Entries can be moved while the list shows them in file order.
@@ -1544,7 +1229,7 @@ func _show_issues() -> void:
 
 
 func _show_memory() -> void:
-	if _memory_fold.folded:
+	if _memory_fold.folded or not _sidebar.visible:
 		_suggestions.clear()
 		_terms.clear()
 		return # looked up when unfolded
@@ -2029,10 +1714,6 @@ func _ask_entry(renaming: bool) -> void:
 	_source_text_label.visible = has_source
 	_source_text_edit.visible = has_source
 	_source_text_label.text = _language(_source)
-	var has_section := not renaming and _has_sections()
-	_section_label.visible = has_section
-	_section_edit.visible = has_section
-	_section_edit.text = _current_section()
 	_validate_entry_dialog()
 	_entry_dialog.reset_size()
 	_entry_dialog.popup_centered(Vector2i(int(420 * EditorInterface.get_editor_scale()), 0))
@@ -2066,16 +1747,6 @@ func _on_entry_dialog_confirmed() -> void:
 	if _source != Catalog.KEY_COLUMN:
 		entry.set_cell(_source, _source_text_edit.text)
 	var index := _catalog.entries.find(_entry) + 1 if _entry else _catalog.entries.size()
-	if _has_sections():
-		var section := _section_edit.text.strip_edges()
-		entry.set_cell(_group_column, section)
-		if _entry == null or _entry.cell(_group_column) != section:
-			# After that section's last entry; a new section starts at the end of the file.
-			index = _catalog.entries.size()
-			for i in _catalog.entries.size():
-				var other := _catalog.entries[i]
-				if other.kind == Catalog.Kind.MESSAGE and other.cell(_group_column) == section:
-					index = i + 1
 	_commit("Add Entry", _apply_insert.bind(entry, index), _apply_remove.bind(entry))
 	_focus_editor.call_deferred()
 
@@ -2195,7 +1866,6 @@ func _update_status() -> void:
 		_register.hide()
 		_not_language.hide()
 		return
-	_fill_sections()
 	var stats := _catalog.stats(_target)
 	var with_issues := _issues.values().filter(func(issues: Array) -> bool: return not issues.is_empty()).size()
 	var percent: float = 100.0 * stats.translated / stats.total if stats.total > 0 else 100.0
@@ -2208,7 +1878,7 @@ func _update_status() -> void:
 	if with_issues > 0:
 		parts.append("Issues: %d" % with_issues)
 	_status.text = "  ·  ".join(parts)
-	_status.tooltip_text = "Unsaved changes" if _is_dirty() else ""
+	_status.tooltip_text = _status.text.trim_prefix("● ") + ("\n● Unsaved changes" if _is_dirty() else "")
 	_progress.value = percent
 	_progress.show()
 	var missing := _unregistered_translations().size()
@@ -2232,20 +1902,12 @@ func _update_view() -> void:
 	_source_select.disabled = not ready
 	_target_select.disabled = not ready
 	_show.disabled = not ready
-	_section_select.disabled = not ready
 	_filter.editable = ready
 	_update_status()
 
 
 func _on_view(id: int) -> void:
-	if id >= SECTIONS_FROM:
-		_group_column = id - SECTIONS_FROM if id > SECTIONS_FROM else -1
-		_section_value = null
-		var settings := EditorInterface.get_editor_settings()
-		var sections: Dictionary = settings.get_project_metadata(META_SECTION, "sections", {})
-		sections[_catalog.path] = _catalog.header(_group_column) # "" = None, chosen
-		settings.set_project_metadata(META_SECTION, "sections", sections)
-	elif id == UNFINISHED_FIRST:
+	if id == UNFINISHED_FIRST:
 		_unfinished_first = not _unfinished_first
 	else:
 		_order = id as Order
@@ -2260,11 +1922,6 @@ func _fill_view_menu() -> void:
 	_view.add_radio_check_item("By Translation", Order.TRANSLATION)
 	_view.add_separator()
 	_view.add_check_item("Unfinished First", UNFINISHED_FIRST)
-	_view.add_separator("Sections From")
-	_view.add_radio_check_item("None", SECTIONS_FROM)
-	if _catalog:
-		for column in _group_candidates():
-			_view.add_radio_check_item(_catalog.header(column), SECTIONS_FROM + column)
 	_update_view_menu()
 
 
@@ -2272,74 +1929,24 @@ func _update_view_menu() -> void:
 	for order: int in Order.values():
 		_view.set_item_checked(_view.get_item_index(order), order == _order)
 	_view.set_item_checked(_view.get_item_index(UNFINISHED_FIRST), _unfinished_first)
-	for i in _view.item_count:
-		var id := _view.get_item_id(i)
-		if id >= SECTIONS_FROM:
-			_view.set_item_checked(i, id == SECTIONS_FROM + maxi(_group_column, 0))
 
 
-## Columns that can hold sections: the notes columns and "?context".
-func _group_candidates() -> PackedInt32Array:
-	var result := _catalog.note_columns()
-	if _catalog.context_column != -1:
-		result.append(_catalog.context_column)
-	return result
+## Folds the sidebar away when the dock gets narrow and brings it back when it widens.
+## The toggle next to "Source text" overrides this until the width crosses the threshold again.
+func _on_resized() -> void:
+	var narrow := size.x < SIDEBAR_MIN_DOCK_WIDTH * EditorInterface.get_editor_scale()
+	if narrow != _narrow:
+		_narrow = narrow
+		_show_sidebar(not narrow)
 
 
-## The section column chosen for this file, else a notes column named like one ("_section").
-func _pick_group_column() -> int:
-	var candidates := _group_candidates()
-	var remembered: Variant = EditorInterface.get_editor_settings().get_project_metadata(
-		META_SECTION, "sections", {}).get(_catalog.path)
-	if remembered is String:
-		if remembered.is_empty():
-			return -1 # chose None
-		var column := _catalog.column_index(remembered)
-		if column in candidates:
-			return column
-	for column in candidates:
-		if _catalog.header(column).trim_prefix("_").to_lower() in SECTION_COLUMNS:
-			return column
-	return -1
-
-
-## Lists the sections in file order, with how many entries are left to translate in each.
-func _fill_sections() -> void:
-	_sections_button.visible = _catalog != null and _target != -1
-	_section_select.visible = _catalog != null and _group_column != -1
-	if not _section_select.visible:
-		_section_value = null
-		return
-	var counts := {} # section -> [entries, unfinished], in file order
-	for entry in _catalog.messages():
-		var count: Array = counts.get_or_add(entry.cell(_group_column), [0, 0])
-		count[0] += 1
-		if _target != -1 and _catalog.status(entry, _target) != Catalog.Status.TRANSLATED:
-			count[1] += 1
-	if _section_value != null and not counts.has(_section_value):
-		_section_value = null
-	_section_select.clear()
-	_section_select.add_item("All Sections")
-	_section_select.set_item_metadata(0, null)
-	for section: String in counts:
-		var left: int = counts[section][1]
-		var index := _section_select.item_count
-		_section_select.add_item("%s (%s)" % [section if section else "No section", "%d left" % left if left else "done"])
-		_section_select.set_item_metadata(index, section)
-		_section_select.set_item_tooltip(index, "%d entries, %d left to translate" % [counts[section][0], left])
-		if section == _section_value:
-			_section_select.select(index)
-	if _section_value == null:
-		_section_select.select(0)
-
-
-func _on_section_selected(index: int) -> void:
-	_section_value = _section_select.get_item_metadata(index)
-	_select(_entry)
-	_rebuild_list()
-	var root := _tree.get_root()
-	if not _items.has(_entry) and root.get_child_count() > 0:
-		_go_to(root.get_child(0).get_metadata(0))
+func _show_sidebar(shown: bool) -> void:
+	_sidebar.visible = shown
+	_sidebar_toggle.set_pressed_no_signal(shown)
+	_sidebar_toggle.icon = _icon("Panels3" if shown else "Panels2")
+	_sidebar_toggle.tooltip_text = ("Hide" if shown else "Show") + " the sidebar: translation memory, notes and comment"
+	if shown and _entry and _catalog:
+		_show_memory() # skipped while hidden
 
 
 func _say(text: String) -> void:
@@ -2368,8 +1975,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _is_dialog_open() -> bool:
-	for dialog: Window in [_file_dialog, _entry_dialog, _language_dialog, _unsaved_dialog, _rename_column_dialog,
-			_section_dialog, _remove_section_dialog, _alert]:
+	for dialog: Window in [_file_dialog, _entry_dialog, _language_dialog, _unsaved_dialog, _rename_column_dialog, _alert]:
 		if dialog.visible:
 			return true
 	return false
@@ -2414,10 +2020,14 @@ func _shortcut(key: InputEventKey, focus: Control) -> bool:
 
 # --- Helpers -----------------------------------------------------------------------------
 
-func _header(text: String) -> Label:
+## A heading. [param clip]: may shrink with an ellipsis (only where something stretches it, as in the sidebar).
+func _header(text: String, clip := false) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.theme_type_variation = &"HeaderSmall"
+	if clip:
+		label.clip_text = true
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	return label
 
 
@@ -2425,7 +2035,7 @@ func _text_edit() -> TextEdit:
 	var edit := TextEdit.new()
 	edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	edit.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	edit.custom_minimum_size.y = 40 * EditorInterface.get_editor_scale()
+	edit.custom_minimum_size.y = 28 * EditorInterface.get_editor_scale() # one line
 	return edit
 
 

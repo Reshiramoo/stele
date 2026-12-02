@@ -15,8 +15,6 @@ in a bottom dock inside the editor. Named after the Rosetta Stone, a stele with 
   end punctuation and duplicate keys, the same kinds of checks Poedit runs.
 - **Needs Work flags** and translator comments, kept in a small file next to the CSV so the team
   shares them.
-- **Sections** from a `_section` column (or any notes column), to work through one screen or
-  scene at a time.
 - **Plain CSV in, plain CSV out**: saving keeps columns, special rows and the byte order mark it
   doesn't touch, and reimports the file so the game shows the new text right away.
 
@@ -88,12 +86,12 @@ key column itself, for files that only hold IDs. The dock remembers your choice 
 
 | Area | What it does |
 |---|---|
-| **List** | Every entry with its key, source text and translation; the **+** in the header's corner adds an entry. Untranslated entries are **bold**, Needs Work entries are yellow, and entries with issues get a warning or error icon. Filter by text, show All / Unfinished / Needs Work / With Issues / Translated, sort by file order, source or translation, with unfinished entries first if you like. Drag entries (or Alt+↑/↓) to reorder them in the file; right-click for Add, Rename, Edit Source Text, Delete, Move Up/Down, Move to Section, Needs Work and Copy Key. |
-| **Sections** | A dropdown to work through one section at a time, with how many entries are left in each. Sections come from a `_section` column (or `_category`, `_group`, `_screen`, `_scene`, `_page`); pick another notes column or `?context` under **Sections From** in the sort menu. The **✎** menu next to it: **New Section…** (adds an entry in a new section, creating a `_section` column if the file has none), **Rename** the selected section (renaming to an existing name merges them), **Merge Into** another section (its entries move after that section's last one), **Remove** (keep the entries without a section, or delete them). Right-click an entry → **Move to Section** moves it to an existing or new section. New entries go into the section you're in; the Add Entry dialog has a Section field. All undoable. |
+| **List** | Every entry with its key, source text and translation; the **+** in the header's corner adds an entry. Untranslated entries are **bold**, Needs Work entries are yellow, and entries with issues get a warning or error icon. Filter by text, show All / Unfinished / Needs Work / With Issues / Translated, sort by file order, source or translation, with unfinished entries first if you like. Drag entries (or Alt+↑/↓) to reorder them in the file; right-click for Add, Rename, Edit Source Text, Delete, Move Up/Down, Needs Work and Copy Key. |
 | **Source text** | The text to translate, its plural form, key and context. Click **✎** (or right-click the entry or the text → **Edit Source Text**) to edit it; Esc or ✎ again finishes. The edit is one undo step, and translations made from the old text are flagged Needs Work, as gettext does. With the key column as the source, this renames the key instead. |
 | **Translation** | The editor. Plural entries get one tab per form. **Needs Work** flags a translation for review; editing it clears the flag, as in Poedit. Issues show up underneath as you type. |
 | **Translation Memory** | Close matches (75 %+) among the finished translations of this file and every other translation CSV in the project. Under each, the matched source shows what differs: words it has that yours doesn't are struck out, words only yours has are added as `+word`. Click or press Ctrl+1 … 5 to use one. Click its title to fold it away (remembered). **Terms** lists translations of shorter entries that appear in the text, like *Frog → 개구리* while translating "Frog skin unlocked!"; click one to insert it at the cursor. |
 | **Notes / Translator Comment** | The file's `_` note columns, editable, and a comment for this language. |
+| **Sidebar** | Translation memory, notes and comment sit in a sidebar on the right. It folds away by itself when the dock is narrower than about 720 px and comes back when it's wider; the button at the end of the "Source text" header shows or hides it at any width. |
 | **Status bar** | Translated / untranslated / needs work / issue counts and a progress bar, like Poedit's. A button appears when some languages aren't in **Project Settings → Localization** yet; click it to add them. |
 
 **Catalog** menu: New Translation File, Open, Save, Reload from Disk, Add / Rename (F2) / Delete (Del) Entry,
@@ -158,7 +156,7 @@ APPLE,,APPLES,%d apple,%d個のりんご,%d pomme,
 |---|---|
 | First column | The key (`tr("MENU_START")`). |
 | A locale (`en`, `ja`, `pt_BR`…) | One language. |
-| `_anything` | Ignored by Godot: notes for translators. Use it for grouping columns like `_section` too. |
+| `_anything` | Ignored by Godot: notes for translators, shown and editable in the sidebar. Any `_` column works, e.g. `_section` for grouping in a spreadsheet. |
 | `?context` | Tells apart entries with the same key (`tr("OPEN", "verb")`). |
 | `?plural` | Makes the entry plural; the rows below it with an empty key hold the other plural forms (`tr_n()`). |
 | `?pluralrule` row | Overrides a language's plural rule. Kept as is; not shown. |
